@@ -107,6 +107,15 @@
                     <div class="col-auto">
                         <input type="text" name="tags" class="form-control" placeholder="Tags (comma-separated)">
                     </div>
+                    <div class="col-auto d-flex align-items-center">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" name="force" value="1" id="forceUpload">
+                            <label class="form-check-label text-muted small" for="forceUpload"
+                                   title="Upload even if this file was already backed up">
+                                Force re-upload
+                            </label>
+                        </div>
+                    </div>
                     <div class="col-auto">
                         <button type="submit" class="btn btn-primary">Upload to Vault</button>
                     </div>

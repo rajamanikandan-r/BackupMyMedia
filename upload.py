@@ -43,15 +43,16 @@ def auto_tags_from_record(data):
         tags.append(camera.strip().lower())
     return tags
 
-def upload_image(file_path, quiet=False):
+def upload_image(file_path, quiet=False, force=False):
     filename = os.path.basename(file_path)
 
     with open(file_path, "rb") as f:
         content_hash = hashlib.md5(f.read()).hexdigest()
 
-    existing = db.collection("images").where("content_hash", "==", content_hash).limit(1).stream()
-    if any(True for _ in existing):
-        return False  # duplicate
+    if not force:
+        existing = db.collection("images").where("content_hash", "==", content_hash).limit(1).stream()
+        if any(True for _ in existing):
+            return False  # duplicate
 
     bucket = storage_client.bucket(BUCKET_NAME)
 
@@ -104,12 +105,18 @@ def upload_image(file_path, quiet=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir", required=True, help="Path to image or directory")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="Force upload even if the file already exists in the backup (bypasses duplicate check)",
+    )
     args = parser.parse_args()
 
     target_path = os.path.abspath(args.dir)
 
     if os.path.isfile(target_path):
-        uploaded = upload_image(target_path)
+        uploaded = upload_image(target_path, force=args.force)
         if not uploaded:
             print("Skipped: duplicate.")
     elif os.path.isdir(target_path):
@@ -119,15 +126,17 @@ if __name__ == "__main__":
             for f in files
             if f.lower().endswith(('jpg', 'jpeg', 'png'))
         ]
-        
+
         if not files_to_upload:
             print("No images found.")
         else:
+            if args.force:
+                print("⚠️  Force mode enabled — duplicate check bypassed.")
             print(f"🚀 Starting upload of {len(files_to_upload)} images...")
             uploaded, skipped = 0, 0
             for f in tqdm(files_to_upload, desc="Progress", unit="photo"):
                 try:
-                    if upload_image(f, quiet=True):
+                    if upload_image(f, quiet=True, force=args.force):
                         uploaded += 1
                     else:
                         skipped += 1

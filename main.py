@@ -320,6 +320,7 @@ def update_tags(filename):
 def upload():
     files = request.files.getlist("photos")
     tags = [t.strip().lower() for t in request.form.get("tags", "").split(",") if t.strip()]
+    force = request.form.get("force") == "1"
     bucket = storage_client.bucket(BUCKET_NAME)
     uploaded, skipped = 0, 0
     for file in files:
@@ -329,10 +330,11 @@ def upload():
         file_bytes = file.read()
         file_size = len(file_bytes)
         content_hash = hashlib.md5(file_bytes).hexdigest()
-        existing = db.collection("images").where("content_hash", "==", content_hash).limit(1).stream()
-        if any(True for _ in existing):
-            skipped += 1
-            continue
+        if not force:
+            existing = db.collection("images").where("content_hash", "==", content_hash).limit(1).stream()
+            if any(True for _ in existing):
+                skipped += 1
+                continue
 
         file.seek(0)
         metadata = get_exif_data(file)
@@ -377,6 +379,8 @@ def upload():
     msg = f"{uploaded} photo(s) uploaded."
     if skipped:
         msg += f" {skipped} skipped (duplicate)."
+    if force and uploaded:
+        msg += " (Force re-upload was enabled.)"
     if uploaded:
         _invalidate_cache()
     flash(msg)
