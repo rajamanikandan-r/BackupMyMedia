@@ -64,6 +64,9 @@ def upload_image(file_path, quiet=False, force=False):
     # 2. Create and Upload Thumbnail
     img = Image.open(file_path)
     img.thumbnail((200, 200))
+    # JPEG doesn't support alpha or palette modes — convert to RGB first
+    if img.mode in ("RGBA", "P", "LA"):
+        img = img.convert("RGB")
     thumb_io = io.BytesIO()
     img.save(thumb_io, format="JPEG")
     thumb_io.seek(0)

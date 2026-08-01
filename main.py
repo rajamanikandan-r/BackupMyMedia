@@ -233,6 +233,9 @@ def auto_tags_from_record(data):
 def create_thumbnail(file_stream):
     img = Image.open(file_stream)
     img.thumbnail((200, 200))
+    # JPEG doesn't support alpha or palette modes — convert to RGB first
+    if img.mode in ("RGBA", "P", "LA"):
+        img = img.convert("RGB")
     thumb_io = io.BytesIO()
     img.save(thumb_io, "JPEG")
     thumb_io.seek(0)
