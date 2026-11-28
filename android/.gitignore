@@ -1,0 +1,17 @@
+# Android build artifacts
+.gradle/
+local.properties
+*.iml
+.idea/
+*.keystore
+!debug.keystore
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# Keep the wrapper JAR committed (needed by CI)
+!gradle/wrapper/gradle-wrapper.jar

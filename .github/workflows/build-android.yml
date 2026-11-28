@@ -1,0 +1,66 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - "android/**"
+  pull_request:
+    branches: [ "main", "master" ]
+    paths:
+      - "android/**"
+  # Allow triggering manually from the Actions tab
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          # Cache Gradle home and build cache across runs
+          cache-read-only: false
+
+      - name: Write local.properties (SDK path)
+        # GitHub-hosted runners have the Android SDK pre-installed at $ANDROID_SDK_ROOT
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
+
+      - name: Write gradle.properties overrides
+        # Pull the two config values from GitHub Actions secrets.
+        # Set these in your repo: Settings → Secrets and variables → Actions
+        #   BASE_URL            → https://your-cloud-run-url.run.app
+        #   GOOGLE_WEB_CLIENT_ID → xxxx.apps.googleusercontent.com
+        run: |
+          cat >> android/gradle.properties <<EOF
+          BASE_URL=${{ secrets.BASE_URL }}
+          GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          EOF
+
+      - name: Build debug APK
+        run: |
+          cd android
+          ./gradlew assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            -Porg.gradle.jvmargs="-Xmx3g"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-${{ github.run_number }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+          if-no-files-found: error

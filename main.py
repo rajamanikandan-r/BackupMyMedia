@@ -12,6 +12,12 @@ from gps_location import get_location_tag
 
 load_dotenv()
 
+import jwt as pyjwt
+import datetime
+from functools import wraps
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
+
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 app = Flask(__name__)
@@ -205,6 +211,303 @@ def logout():
     return redirect(url_for("login"))
 
 MAPS_API_KEY = os.environ.get("GOOGLE_MAPS_API_KEY")
+
+# ---------------------------------------------------------------------------
+# JWT helpers for the mobile JSON API
+# ---------------------------------------------------------------------------
+JWT_SECRET = os.environ.get("JWT_SECRET", "change-me-in-production")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRY_HOURS = 24 * 30  # 30 days
+
+
+def _make_jwt(email: str) -> str:
+    payload = {
+        "sub": email,
+        "iat": datetime.datetime.utcnow(),
+        "exp": datetime.datetime.utcnow() + datetime.timedelta(hours=JWT_EXPIRY_HOURS),
+    }
+    return pyjwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _verify_jwt(token: str) -> str | None:
+    """Return the email from a valid token, or None."""
+    try:
+        payload = pyjwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return payload.get("sub")
+    except pyjwt.PyJWTError:
+        return None
+
+
+def api_login_required(f):
+    """Decorator for JSON API routes that require a Bearer JWT."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return {"error": "Missing or invalid Authorization header"}, 401
+        token = auth_header[len("Bearer "):]
+        email = _verify_jwt(token)
+        if email is None:
+            return {"error": "Token invalid or expired"}, 401
+        if email not in ALLOWED_EMAILS:
+            return {"error": "Account not authorised"}, 403
+        request.api_user = email
+        return f(*args, **kwargs)
+    return decorated
+
+
+# ---------------------------------------------------------------------------
+# JSON API — /api/*
+# ---------------------------------------------------------------------------
+
+@app.route("/api/auth/google", methods=["POST"])
+def api_auth_google():
+    """
+    Exchange a Google ID token (from the Android Google Sign-In SDK) for a
+    app JWT.
+
+    Request JSON: { "id_token": "<google id token string>" }
+    Response JSON: { "token": "<jwt>", "email": "<email>" }
+    """
+    data = request.get_json(silent=True) or {}
+    google_token = data.get("id_token", "").strip()
+    if not google_token:
+        return {"error": "id_token is required"}, 400
+
+    android_client_id = os.environ.get("GOOGLE_ANDROID_CLIENT_ID")
+    web_client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    valid_audiences = [a for a in [android_client_id, web_client_id] if a]
+
+    try:
+        id_info = google_id_token.verify_oauth2_token(
+            google_token,
+            google_requests.Request(),
+            audience=None,  # we check audience manually below
+        )
+        if valid_audiences and id_info.get("aud") not in valid_audiences:
+            return {"error": "Token audience mismatch"}, 401
+    except Exception as e:
+        return {"error": f"Token verification failed: {e}"}, 401
+
+    email = id_info.get("email", "").lower()
+    if email not in ALLOWED_EMAILS:
+        return {"error": "Account not authorised"}, 403
+
+    return {"token": _make_jwt(email), "email": email}, 200
+
+
+@app.route("/api/photos", methods=["GET"])
+@api_login_required
+def api_photos():
+    """
+    Return a paginated list of photos, optionally filtered by tags (AND logic).
+
+    Query params:
+      tags  — repeatable, e.g. ?tags=2023&tags=paris%2C+france
+      page  — integer, default 1
+      per_page — integer, default 50, max 200
+
+    Response JSON:
+    {
+      "photos": [ { name, orig_url, thumb_url, tags, date_taken, camera,
+                    make, location, latitude, longitude, file_size } ],
+      "total": <int>,
+      "page": <int>,
+      "total_pages": <int>
+    }
+    """
+    active_tags = [t.lower() for t in request.args.getlist("tags") if t.strip()]
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = min(200, max(1, request.args.get("per_page", 50, type=int)))
+
+    def _doc_to_dict(data):
+        return {
+            "name": data.get("name", ""),
+            "orig_url": data.get("orig_url", ""),
+            "thumb_url": data.get("thumb_url", ""),
+            "tags": data.get("tags", []),
+            "date_taken": data.get("date_taken", ""),
+            "camera": data.get("camera", ""),
+            "make": data.get("make", ""),
+            "location": data.get("location", ""),
+            "latitude": data.get("latitude"),
+            "longitude": data.get("longitude"),
+            "file_size": data.get("file_size", 0),
+            "content_hash": data.get("content_hash", ""),
+        }
+
+    if active_tags:
+        if len(active_tags) == 1:
+            docs = db.collection("images").where(
+                "tags", "array_contains", active_tags[0]
+            ).stream()
+            items = [_doc_to_dict(d.to_dict()) for d in docs]
+        else:
+            docs = db.collection("images").where(
+                "tags", "array_contains", active_tags[0]
+            ).stream()
+            rest = set(active_tags[1:])
+            items = [
+                _doc_to_dict(d.to_dict()) for d in docs
+                if rest.issubset(set(d.to_dict().get("tags", [])))
+            ]
+    else:
+        docs = db.collection("images").stream()
+        items = [_doc_to_dict(d.to_dict()) for d in docs]
+
+    total = len(items)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    paged = items[(page - 1) * per_page: page * per_page]
+
+    return {
+        "photos": paged,
+        "total": total,
+        "page": page,
+        "total_pages": total_pages,
+    }, 200
+
+
+@app.route("/api/tags", methods=["GET"])
+@api_login_required
+def api_tags():
+    """
+    Return all tag groups (from cache).
+
+    Response JSON:
+    {
+      "tag_groups": {
+        "locations": [...],
+        "years": [...],
+        "cameras": [...],
+        "user": [...]
+      },
+      "total": <int>
+    }
+    """
+    from flask import g
+    tag_groups, total, _ = _get_cached_stats()
+    return {"tag_groups": tag_groups, "total": total}, 200
+
+
+@app.route("/api/upload", methods=["POST"])
+@api_login_required
+def api_upload():
+    """
+    Upload one or more photos from the Android app.
+
+    Request: multipart/form-data
+      photos   — one or more image files
+      tags     — comma-separated string (optional)
+      force    — "1" to bypass duplicate check (optional)
+
+    Response JSON:
+    {
+      "uploaded": <int>,
+      "skipped": <int>,
+      "results": [ { "name": "...", "status": "uploaded"|"skipped" } ]
+    }
+    """
+    files = request.files.getlist("photos")
+    tags = [t.strip().lower() for t in request.form.get("tags", "").split(",") if t.strip()]
+    force = request.form.get("force") == "1"
+    bucket = storage_client.bucket(BUCKET_NAME)
+
+    uploaded, skipped = 0, 0
+    results = []
+
+    for file in files:
+        if not file.filename:
+            continue
+        file.seek(0)
+        file_bytes = file.read()
+        file_size = len(file_bytes)
+        content_hash = hashlib.md5(file_bytes).hexdigest()
+
+        if not force:
+            existing = db.collection("images").where(
+                "content_hash", "==", content_hash
+            ).limit(1).stream()
+            if any(True for _ in existing):
+                skipped += 1
+                results.append({"name": file.filename, "status": "skipped"})
+                continue
+
+        file.seek(0)
+        metadata = get_exif_data(file)
+
+        file.seek(0)
+        location_tag, lat, lon = get_location_tag(file)
+
+        file.seek(0)
+        orig_blob = bucket.blob(f"originals/{file.filename}")
+        orig_blob.upload_from_file(file, content_type=file.content_type)
+
+        file.seek(0)
+        thumb_io = create_thumbnail(file)
+        thumb_blob = bucket.blob(f"thumbnails/{file.filename}")
+        thumb_blob.upload_from_file(thumb_io, content_type="image/jpeg")
+
+        record = {
+            "name": file.filename,
+            "orig_url": orig_blob.public_url,
+            "thumb_url": thumb_blob.public_url,
+            "camera": metadata.get("Model", "Unknown"),
+            "make": metadata.get("Make", "Unknown"),
+            "date_taken": metadata.get("DateTimeOriginal", "Unknown"),
+            "uploaded_at": firestore.SERVER_TIMESTAMP,
+            "content_hash": content_hash,
+            "file_size": file_size,
+            "auto_tagged": False,
+            "tags": tags,
+            "location": location_tag,
+            "latitude": lat,
+            "longitude": lon,
+        }
+        auto_tags = auto_tags_from_record(record)
+        if location_tag:
+            auto_tags.append(location_tag)
+        record["tags"] = list(set(tags + auto_tags))
+        record["auto_tagged"] = True
+        db.collection("images").document(file.filename).set(record)
+        uploaded += 1
+        results.append({"name": file.filename, "status": "uploaded"})
+
+    if uploaded:
+        _invalidate_cache()
+
+    return {"uploaded": uploaded, "skipped": skipped, "results": results}, 200
+
+
+@app.route("/api/hashes", methods=["POST"])
+@api_login_required
+def api_check_hashes():
+    """
+    Check which MD5 hashes already exist in the vault — used by the Android
+    sync engine to skip files that are already backed up.
+
+    Request JSON: { "hashes": ["md5hex1", "md5hex2", ...] }
+    Response JSON: { "existing": ["md5hex1", ...] }   (subset that already exist)
+    """
+    data = request.get_json(silent=True) or {}
+    hashes = data.get("hashes", [])
+    if not isinstance(hashes, list) or len(hashes) > 500:
+        return {"error": "hashes must be a list of up to 500 strings"}, 400
+
+    existing = set()
+    # Firestore 'in' operator supports up to 30 values per query
+    chunk_size = 30
+    for i in range(0, len(hashes), chunk_size):
+        chunk = hashes[i: i + chunk_size]
+        docs = db.collection("images").where(
+            "content_hash", "in", chunk
+        ).stream()
+        for doc in docs:
+            h = doc.to_dict().get("content_hash")
+            if h:
+                existing.add(h)
+
+    return {"existing": list(existing)}, 200
 
 def get_exif_data(file_stream):
     try:
