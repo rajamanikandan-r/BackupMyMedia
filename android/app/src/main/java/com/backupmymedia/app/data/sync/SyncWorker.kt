@@ -55,12 +55,12 @@ class SyncWorker @AssistedInject constructor(
             // Compute hashes in chunks and check against the server
             val toUpload = mutableListOf<File>()
             var checked = 0
-            devicePhotos.chunked(HASH_BATCH_SIZE) { chunk ->
+            for (chunk in devicePhotos.chunked(HASH_BATCH_SIZE)) {
                 val hashMap = chunk.associate { file ->
                     Md5Util.md5(file) to file
                 }
                 val existingHashes = photoRepository.checkExistingHashes(hashMap.keys.toList())
-                hashMap.entries.forEach { (hash, file) ->
+                for ((hash, file) in hashMap) {
                     if (hash !in existingHashes) {
                         toUpload.add(file)
                     }
@@ -78,7 +78,7 @@ class SyncWorker @AssistedInject constructor(
 
             var uploaded = 0
             var skipped = 0
-            toUpload.chunked(BATCH_SIZE) { batch ->
+            for (batch in toUpload.chunked(BATCH_SIZE)) {
                 val response = photoRepository.uploadFiles(batch)
                 uploaded += response.uploaded
                 skipped += response.skipped
