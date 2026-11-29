@@ -297,7 +297,6 @@ def api_auth_google():
 
 
 @app.route("/api/photos", methods=["GET"])
-@api_login_required
 def api_photos():
     """
     Return a paginated list of photos, optionally filtered by tags (AND logic).
@@ -369,7 +368,6 @@ def api_photos():
 
 
 @app.route("/api/tags", methods=["GET"])
-@api_login_required
 def api_tags():
     """
     Return all tag groups (from cache).
@@ -391,7 +389,6 @@ def api_tags():
 
 
 @app.route("/api/upload", methods=["POST"])
-@api_login_required
 def api_upload():
     """
     Upload one or more photos from the Android app.
@@ -480,7 +477,6 @@ def api_upload():
 
 
 @app.route("/api/hashes", methods=["POST"])
-@api_login_required
 def api_check_hashes():
     """
     Check which MD5 hashes already exist in the vault — used by the Android

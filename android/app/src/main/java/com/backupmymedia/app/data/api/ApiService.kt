@@ -1,7 +1,5 @@
 package com.backupmymedia.app.data.api
 
-import com.backupmymedia.app.data.model.AuthRequest
-import com.backupmymedia.app.data.model.AuthResponse
 import com.backupmymedia.app.data.model.HashCheckRequest
 import com.backupmymedia.app.data.model.HashCheckResponse
 import com.backupmymedia.app.data.model.PhotosResponse
@@ -18,10 +16,6 @@ import retrofit2.http.Query
 
 interface ApiService {
 
-    @POST("api/auth/google")
-    suspend fun authWithGoogle(@Body request: AuthRequest): AuthResponse
-
-    // No default values on Retrofit interface methods — callers must pass all params explicitly
     @GET("api/photos")
     suspend fun getPhotos(
         @Query("tags") tags: List<String>,

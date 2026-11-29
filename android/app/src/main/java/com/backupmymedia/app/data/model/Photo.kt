@@ -42,17 +42,6 @@ data class TagsResponse(
 )
 
 @Serializable
-data class AuthRequest(
-    @SerialName("id_token") val idToken: String,
-)
-
-@Serializable
-data class AuthResponse(
-    val token: String,
-    val email: String,
-)
-
-@Serializable
 data class UploadResult(
     val name: String,
     val status: String,  // "uploaded" | "skipped"

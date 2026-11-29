@@ -25,10 +25,6 @@ android {
             ?: "https://your-server-url.example.com"
         buildConfigField("String", "BASE_URL", "\"$baseUrl\"")
 
-        val googleWebClientId: String = project.findProperty("GOOGLE_WEB_CLIENT_ID") as? String
-            ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
-            ?: ""
-        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     buildFeatures {
@@ -83,12 +79,6 @@ dependencies {
 
     // Image loading
     implementation(libs.coil.compose)
-
-    // Google Sign-In
-    implementation(libs.google.signin)
-
-    // Persistence
-    implementation(libs.datastore.preferences)
 
     // Background sync
     implementation(libs.work.runtime.ktx)

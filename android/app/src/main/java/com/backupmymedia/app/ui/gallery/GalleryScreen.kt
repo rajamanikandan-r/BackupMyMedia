@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AssistChip
@@ -67,7 +66,6 @@ import com.backupmymedia.app.data.model.TagGroups
 @Composable
 fun GalleryScreen(
     onNavigateToSync: () -> Unit,
-    onLogout: () -> Unit,
     viewModel: GalleryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -92,9 +90,6 @@ fun GalleryScreen(
                     }
                     IconButton(onClick = onNavigateToSync) {
                         Icon(Icons.Filled.Sync, contentDescription = "Sync photos")
-                    }
-                    IconButton(onClick = onLogout) {
-                        Icon(Icons.Filled.Logout, contentDescription = "Logout")
                     }
                 },
             )
