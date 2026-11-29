@@ -21,11 +21,12 @@ interface ApiService {
     @POST("api/auth/google")
     suspend fun authWithGoogle(@Body request: AuthRequest): AuthResponse
 
+    // No default values on Retrofit interface methods — callers must pass all params explicitly
     @GET("api/photos")
     suspend fun getPhotos(
-        @Query("tags") tags: List<String> = emptyList(),
-        @Query("page") page: Int = 1,
-        @Query("per_page") perPage: Int = 50,
+        @Query("tags") tags: List<String>,
+        @Query("page") page: Int,
+        @Query("per_page") perPage: Int,
     ): PhotosResponse
 
     @GET("api/tags")
@@ -35,8 +36,8 @@ interface ApiService {
     @POST("api/upload")
     suspend fun uploadPhotos(
         @Part photos: List<MultipartBody.Part>,
-        @Part("tags") tags: RequestBody? = null,
-        @Part("force") force: RequestBody? = null,
+        @Part("tags") tags: RequestBody?,
+        @Part("force") force: RequestBody?,
     ): UploadResponse
 
     @POST("api/hashes")

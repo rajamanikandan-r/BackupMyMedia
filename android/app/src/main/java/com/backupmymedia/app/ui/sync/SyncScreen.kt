@@ -1,5 +1,6 @@
 package com.backupmymedia.app.ui.sync
 
+import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -14,10 +15,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
+import com.google.accompanist.permissions.PermissionState
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.shouldShowRationale
-import android.os.Build
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
@@ -27,12 +28,14 @@ fun SyncScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    // Runtime permission for reading media images (Android 13+)
-    val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        rememberPermissionState(android.Manifest.permission.READ_MEDIA_IMAGES)
-    } else {
-        rememberPermissionState(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-    }
+    // rememberPermissionState must be called unconditionally (Compose rules).
+    // We always declare both; we only use the one appropriate for the runtime SDK.
+    val mediaImagesPermission = rememberPermissionState(android.Manifest.permission.READ_MEDIA_IMAGES)
+    val storagePermission = rememberPermissionState(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    val mediaPermission: PermissionState =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) mediaImagesPermission
+        else storagePermission
 
     Scaffold(
         topBar = {
@@ -80,7 +83,6 @@ fun SyncScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            // Progress indicator
             if (uiState.isSyncing) {
                 if (uiState.progressTotal > 0) {
                     val progress = uiState.progressDone.toFloat() / uiState.progressTotal.toFloat()
@@ -100,7 +102,6 @@ fun SyncScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Stats
                 if (uiState.uploaded > 0 || uiState.skipped > 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         StatCard("Uploaded", uiState.uploaded)
@@ -166,7 +167,7 @@ fun SyncScreen(
 
 @Composable
 private fun StatCard(label: String, value: Int) {
-    Card(tonalElevation = 2.dp) {
+    Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium) {
         Column(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

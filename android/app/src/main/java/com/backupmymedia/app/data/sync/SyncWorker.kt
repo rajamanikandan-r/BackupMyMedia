@@ -1,7 +1,6 @@
 package com.backupmymedia.app.data.sync
 
 import android.content.Context
-import android.net.Uri
 import android.provider.MediaStore
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker

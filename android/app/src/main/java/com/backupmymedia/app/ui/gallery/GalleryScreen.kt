@@ -1,17 +1,57 @@
 package com.backupmymedia.app.ui.gallery
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +73,7 @@ fun GalleryScreen(
     val uiState by viewModel.uiState.collectAsState()
     var showTagDrawer by remember { mutableStateOf(false) }
 
-    // Full-screen photo detail
+    // Full-screen photo detail — render instead of gallery when a photo is selected
     uiState.selectedPhoto?.let { photo ->
         PhotoDetailScreen(
             photo = photo,
@@ -60,8 +100,11 @@ fun GalleryScreen(
             )
         },
     ) { innerPadding ->
-        Row(modifier = Modifier.padding(innerPadding)) {
-            // Tag filter drawer (shown inline on the left)
+        Row(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize(),
+        ) {
             if (showTagDrawer) {
                 TagFilterDrawer(
                     tagGroups = uiState.tagGroups,
@@ -73,14 +116,9 @@ fun GalleryScreen(
                         .width(220.dp)
                         .fillMaxHeight(),
                 )
-                Divider(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(1.dp)
-                )
+                VerticalDivider()
             }
 
-            // Main photo grid
             PullToRefreshBox(
                 isRefreshing = uiState.isLoadingPhotos,
                 onRefresh = viewModel::refresh,
@@ -130,8 +168,7 @@ fun GalleryScreen(
                     }
 
                     else -> {
-                        Column {
-                            // Active filter chips
+                        Column(modifier = Modifier.fillMaxSize()) {
                             if (uiState.activeTags.isNotEmpty()) {
                                 ActiveTagChips(
                                     activeTags = uiState.activeTags,
@@ -155,7 +192,6 @@ fun GalleryScreen(
                                 }
                             }
 
-                            // Pagination
                             if (uiState.totalPages > 1) {
                                 PaginationBar(
                                     currentPage = uiState.currentPage,
@@ -230,7 +266,11 @@ private fun ActiveTagChips(
                 onClick = { onRemoveTag(tag) },
                 label = { Text(tag, style = MaterialTheme.typography.labelSmall) },
                 trailingIcon = {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove $tag", modifier = Modifier.size(14.dp))
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Remove $tag",
+                        modifier = Modifier.size(14.dp),
+                    )
                 },
             )
         }
@@ -296,10 +336,16 @@ private fun TagFilterDrawer(
                 Text("Filters", style = MaterialTheme.typography.titleSmall)
                 Row {
                     if (activeTags.isNotEmpty()) {
-                        TextButton(onClick = onClearAll) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                        TextButton(onClick = onClearAll) {
+                            Text("Clear", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close filters", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close filters",
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
@@ -308,9 +354,9 @@ private fun TagFilterDrawer(
 
             listOf(
                 "📍 Location" to tagGroups.locations,
-                "📅 Year" to tagGroups.years,
-                "📷 Camera" to tagGroups.cameras,
-                "🏷️ Tags" to tagGroups.user,
+                "📅 Year"     to tagGroups.years,
+                "📷 Camera"   to tagGroups.cameras,
+                "🏷️ Tags"    to tagGroups.user,
             ).forEach { (groupName, tags) ->
                 if (tags.isNotEmpty()) {
                     TagGroup(
@@ -379,7 +425,7 @@ private fun TagGroup(
                         tag,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isActive) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
+                                else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
