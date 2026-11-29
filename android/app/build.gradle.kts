@@ -85,7 +85,7 @@ dependencies {
     implementation(libs.coil.compose)
 
     // Google Sign-In
-    implementation(libs.google.sign.in)
+    implementation(libs.google.signin)
 
     // Persistence
     implementation(libs.datastore.preferences)
