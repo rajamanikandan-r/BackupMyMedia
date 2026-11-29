@@ -148,19 +148,10 @@ gcloud secrets add-iam-policy-binding gcp-service-account-key \
   --project=life-begins-at-40
 ```
 
-### Build and deploy
+### Deploy
 
 ```bash
-# Build image
-gcloud builds submit \
-  --tag us-central1-docker.pkg.dev/life-begins-at-40/cloud-run-source-deploy/gallery-service \
-  --project=life-begins-at-40
-
-# Deploy
-gcloud run deploy gallery-service \
-  --image us-central1-docker.pkg.dev/life-begins-at-40/cloud-run-source-deploy/gallery-service \
-  --region us-central1 \
-  --project life-begins-at-40 \
-  --update-secrets=/secrets/key.json=gcp-service-account-key:latest \
-  --set-env-vars KEY_PATH=/secrets/key.json,GOOGLE_CLIENT_ID=<your-client-id>,GOOGLE_CLIENT_SECRET=<your-client-secret>,SECRET_KEY=<random-secret-string>
+gcloud run deploy gallery-service --source . --project life-begins-at-40 --region us-central1
 ```
+
+This builds the Docker image from the current directory and deploys it to the existing Cloud Run service in one step.
