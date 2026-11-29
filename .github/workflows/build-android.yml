@@ -49,6 +49,15 @@ jobs:
           GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           EOF
 
+      - name: Inject debug keystore
+        # Decode the keystore stored as a base64 secret so the CI build is
+        # signed with the same SHA-1 registered in Google Cloud Console.
+        # Add DEBUG_KEYSTORE_BASE64 to your repo secrets:
+        #   base64 -w 0 ~/.android/debug.keystore   (run locally, copy output)
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+
       - name: Build debug APK
         run: |
           cd android
