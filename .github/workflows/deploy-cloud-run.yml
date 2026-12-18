@@ -1,0 +1,55 @@
+name: Deploy to Cloud Run
+
+# Deploys the Flask app to the existing Cloud Run service on every push to master.
+# Env vars and secrets already configured on the service (SECRET_KEY, GOOGLE_CLIENT_ID,
+# KEY_PATH / Secret Manager mount, ...) are preserved: this only replaces the container image.
+#
+# One-time setup (Workload Identity Federation, no long-lived key):
+#   GitHub repo -> Settings -> Secrets and variables -> Actions -> add secrets:
+#     GCP_WORKLOAD_IDENTITY_PROVIDER  projects/<NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+#     GCP_SERVICE_ACCOUNT             github-deployer@life-begins-at-40.iam.gserviceaccount.com
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**.md"
+      - "readme.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # required for Workload Identity Federation
+
+# Never run two deploys at once; let a running deploy finish.
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: life-begins-at-40
+  REGION: us-central1
+  SERVICE: gallery-service
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+          source: .
+
+      - name: Show URL
+        run: echo "Deployed to ${{ steps.deploy.outputs.url }}"
