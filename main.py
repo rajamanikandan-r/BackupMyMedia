@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from google.cloud import storage, firestore
 from PIL import Image
 from PIL.ExifTags import TAGS
-from gps_location import get_location_tag
+from gps_location import get_location_tag, reverse_geocode
 
 load_dotenv()
 
@@ -504,6 +504,157 @@ def api_check_hashes():
                 existing.add(h)
 
     return {"existing": list(existing)}, 200
+
+
+# --- Direct-to-GCS resumable upload (used by the Trinity Android app) ---------
+# Flow: /api/upload/init -> phone PUTs chunks to the returned GCS session URL
+#       -> /api/upload/complete (metadata + phone-made thumbnail).
+
+def _safe_object_name(name: str) -> str:
+    """Strip any path parts and control characters from a client-supplied name."""
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    name = "".join(c for c in name if c >= " " and c != "\x7f")
+    return name
+
+
+def _hash_exists(content_hash: str) -> bool:
+    docs = db.collection("images").where(
+        "content_hash", "==", content_hash
+    ).limit(1).stream()
+    return any(True for _ in docs)
+
+
+def _md5_hex_from_b64(b64: str) -> str:
+    import base64
+    return base64.b64decode(b64).hex()
+
+
+@app.route("/api/ping", methods=["GET"])
+def api_ping():
+    return {"status": "ok"}, 200
+
+
+@app.route("/api/upload/init", methods=["POST"])
+def api_upload_init():
+    """
+    Request JSON: { name, size, md5, mime_type, media_type }
+    Response JSON, one of:
+      { "status": "exists" }                       content with this MD5 is already stored
+      { "status": "uploaded", "object_name": ... } bytes already in GCS, only /complete is missing
+      { "status": "upload", "object_name": ..., "upload_url": ... }  PUT chunks to upload_url
+    """
+    data = request.get_json(silent=True) or {}
+    name = _safe_object_name(data.get("name"))
+    md5 = (data.get("md5") or "").lower()
+    mime_type = data.get("mime_type") or "application/octet-stream"
+    try:
+        size = int(data.get("size"))
+    except (TypeError, ValueError):
+        size = -1
+    if not name or size <= 0 or len(md5) != 32 or any(c not in "0123456789abcdef" for c in md5):
+        return {"error": "name, size > 0 and a 32-char hex md5 are required"}, 400
+
+    if _hash_exists(md5):
+        return {"status": "exists"}, 200
+
+    bucket = storage_client.bucket(BUCKET_NAME)
+    object_name = name
+    blob = bucket.get_blob(f"originals/{object_name}")
+    if blob is not None:
+        if blob.md5_hash and _md5_hex_from_b64(blob.md5_hash) == md5:
+            # Same bytes already uploaded; the earlier /complete call never finished.
+            return {"status": "uploaded", "object_name": object_name}, 200
+        # Different file with the same name: keep both by adding a hash suffix.
+        stem, ext = os.path.splitext(name)
+        object_name = f"{stem}_{md5[:8]}{ext}"
+        blob = bucket.get_blob(f"originals/{object_name}")
+        if blob is not None and blob.md5_hash and _md5_hex_from_b64(blob.md5_hash) == md5:
+            return {"status": "uploaded", "object_name": object_name}, 200
+
+    new_blob = bucket.blob(f"originals/{object_name}")
+    upload_url = new_blob.create_resumable_upload_session(
+        content_type=mime_type, size=size
+    )
+    return {"status": "upload", "object_name": object_name, "upload_url": upload_url}, 200
+
+
+@app.route("/api/upload/complete", methods=["POST"])
+def api_upload_complete():
+    """
+    Request: multipart/form-data
+      metadata  - JSON string: object_name, md5, size, mime_type, media_type ("image"|"video"),
+                  date_taken ("YYYY:MM:DD HH:MM:SS", optional), make, model,
+                  latitude, longitude, duration_ms, tags (list, optional)
+      thumbnail - small JPEG made on the phone (optional)
+    Verifies the object in GCS, stores the thumbnail and writes the Firestore doc.
+    """
+    import json
+    try:
+        meta = json.loads(request.form.get("metadata", ""))
+    except ValueError:
+        return {"error": "metadata must be valid JSON"}, 400
+
+    object_name = _safe_object_name(meta.get("object_name"))
+    md5 = (meta.get("md5") or "").lower()
+    media_type = "video" if meta.get("media_type") == "video" else "image"
+    if not object_name or len(md5) != 32:
+        return {"error": "object_name and md5 are required"}, 400
+
+    bucket = storage_client.bucket(BUCKET_NAME)
+    orig_blob = bucket.get_blob(f"originals/{object_name}")
+    if orig_blob is None:
+        return {"error": "object not found in storage"}, 404
+    if not orig_blob.md5_hash or _md5_hex_from_b64(orig_blob.md5_hash) != md5:
+        return {"error": "stored object MD5 does not match"}, 409
+
+    thumb_url = None
+    thumb_file = request.files.get("thumbnail")
+    if thumb_file:
+        thumb_name = f"thumbnails/{object_name}" + (".jpg" if media_type == "video" else "")
+        thumb_blob = bucket.blob(thumb_name)
+        thumb_blob.upload_from_file(thumb_file, content_type="image/jpeg")
+        thumb_url = thumb_blob.public_url
+
+    lat, lon = meta.get("latitude"), meta.get("longitude")
+    lat = float(lat) if isinstance(lat, (int, float)) else None
+    lon = float(lon) if isinstance(lon, (int, float)) else None
+    location_tag = None
+    if lat is not None and lon is not None:
+        try:
+            location_tag = reverse_geocode(lat, lon)
+        except Exception:
+            location_tag = None
+
+    client_tags = [str(t).strip().lower() for t in (meta.get("tags") or []) if str(t).strip()]
+    record = {
+        "name": object_name,
+        "orig_url": orig_blob.public_url,
+        "thumb_url": thumb_url,
+        "camera": meta.get("model") or "Unknown",
+        "make": meta.get("make") or "Unknown",
+        "date_taken": meta.get("date_taken") or "Unknown",
+        "uploaded_at": firestore.SERVER_TIMESTAMP,
+        "content_hash": md5,
+        "file_size": orig_blob.size,
+        "auto_tagged": True,
+        "tags": client_tags,
+        "location": location_tag,
+        "latitude": lat,
+        "longitude": lon,
+        "media_type": media_type,
+        "mime_type": meta.get("mime_type") or orig_blob.content_type,
+        "duration_ms": meta.get("duration_ms"),
+    }
+    auto_tags = auto_tags_from_record(record)
+    if location_tag:
+        auto_tags.append(location_tag)
+    if media_type == "video":
+        auto_tags.append("video")
+    record["tags"] = list(set(client_tags + auto_tags))
+    db.collection("images").document(object_name).set(record)
+    _invalidate_cache()
+    return {"status": "stored", "object_name": object_name}, 200
+
 
 def get_exif_data(file_stream):
     try:
