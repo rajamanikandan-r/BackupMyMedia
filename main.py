@@ -346,6 +346,7 @@ def api_photos():
         docs = db.collection("images").stream()
         items = [_doc_to_dict(d.to_dict()) for d in docs]
 
+    sort_newest_first(items)
     total = len(items)
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, total_pages)
@@ -638,6 +639,13 @@ def get_exif_data(file_stream):
     except Exception:
         return {}
 
+def sort_newest_first(items):
+    """Sort photo dicts by date_taken, newest first. Missing/invalid dates go last."""
+    def key(item):
+        d = item.get("date_taken") or ""
+        return d if len(d) >= 4 and d[:4].isdigit() else ""
+    items.sort(key=key, reverse=True)
+
 def auto_tags_from_record(data):
     tags = []
     date_str = data.get('date_taken', '')
@@ -708,7 +716,8 @@ def index():
                             'tags': data.get('tags', [])
                         })
 
-        # Pagination
+        # Pagination (newest photos first)
+        sort_newest_first(items)
         page = max(1, request.args.get('page', 1, type=int))
         per_page = 50
         filtered_total = len(items)
