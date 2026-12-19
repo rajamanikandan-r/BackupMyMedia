@@ -134,13 +134,13 @@ def tag_toggle_url(tag):
 
 def categorize_tags(all_docs):
     """
-    Split all tags into three groups: year, camera, user-created.
-    Returns a dict with keys: years, cameras, user.
+    Split all tags into four groups: media type ("video"), year, camera, user-created.
+    Returns a dict with keys: media, years, cameras, user.
     Also stores the exclusive-category sets on flask.g for tag_toggle_url.
     """
     import re
     from flask import g
-    years, cameras, user = set(), set(), set()
+    media, years, cameras, user = set(), set(), set(), set()
     # Tags from the old location feature stay in the data but are hidden from filters.
     known_locations = set()
     known_cameras = set()
@@ -164,6 +164,8 @@ def categorize_tags(all_docs):
                 years.add(tag)
             elif tag in known_locations:
                 continue
+            elif tag == "video":
+                media.add(tag)
             elif tag in known_cameras:
                 cameras.add(tag)
             else:
@@ -174,6 +176,7 @@ def categorize_tags(all_docs):
     g._tag_cameras   = cameras
 
     return {
+        "media":     sorted(media),
         "years":     sorted(years, reverse=True),
         "cameras":   sorted(cameras),
         "user":      sorted(user),
@@ -676,7 +679,7 @@ def index():
         # Single cache read instead of streaming all 13K docs
         tag_groups, total, total_size = _get_cached_stats()
         all_tags = (
-            tag_groups["years"] +
+            tag_groups["media"] + tag_groups["years"] +
             tag_groups["cameras"]   + tag_groups["user"]
         )
 
