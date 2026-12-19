@@ -52,7 +52,6 @@
             {% endif %}
 
             {% set groups = [
-                ('📍 Location', tag_groups.locations),
                 ('📅 Year',     tag_groups.years),
                 ('📷 Camera',   tag_groups.cameras),
                 ('🏷️ Tags',     tag_groups.user),
@@ -174,8 +173,6 @@
                         <span class="text-muted small">or</span>
                         <input type="text" id="bulkTagNew" class="form-control form-control-sm" style="max-width:180px;" placeholder="New tag">
                         <button type="submit" class="btn btn-sm btn-success">Apply Tag</button>
-                        <button type="button" class="btn btn-sm btn-outline-info"
-                                onclick="submitBulkLocation()">📍 Tag Location</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearSelection()">Clear</button>
                     </div>
 
@@ -197,12 +194,6 @@
                             <input type="text" id="bulkAllTagNew" class="form-control form-control-sm" style="max-width:180px;" placeholder="New tag">
                             <button type="submit" class="btn btn-sm btn-success"
                                     onclick="return resolveAllTag(event)">Apply to All</button>
-                        </form>
-                        <form action="/photos/location/bulk-all" method="post" class="d-inline">
-                            {% for t in active_tags %}
-                            <input type="hidden" name="filter_tags" value="{{ t }}">
-                            {% endfor %}
-                            <button type="submit" class="btn btn-sm btn-outline-info">📍 Tag Location for All</button>
                         </form>
                     </div>
                     {% endif %}
@@ -294,10 +285,6 @@
             if (selectAll) { selectAll.checked = false; selectAll.indeterminate = false; }
             updateBulkBar();
         }
-        function submitBulkLocation() {
-            document.getElementById('bulkForm').action = '/photos/location/bulk';
-            document.getElementById('bulkForm').submit();
-        }
         function resolveAllTag(e) {
             const select = document.getElementById('bulkAllTagSelect').value;
             const newTag = document.getElementById('bulkAllTagNew').value.trim();
@@ -320,7 +307,6 @@
             if (this.value) document.getElementById('bulkTagNew').value = '';
         });
         document.getElementById('bulkForm').addEventListener('submit', function(e) {
-            if (this.action.includes('/photos/location/bulk')) return;
             const select = document.getElementById('bulkTagSelect').value;
             const newTag = document.getElementById('bulkTagNew').value.trim();
             const tag = newTag || select;

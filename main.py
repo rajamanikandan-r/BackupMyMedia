@@ -8,7 +8,6 @@ from dotenv import load_dotenv
 from google.cloud import storage, firestore
 from PIL import Image
 from PIL.ExifTags import TAGS
-from gps_location import get_location_tag, reverse_geocode
 
 load_dotenv()
 
@@ -79,12 +78,10 @@ def _get_cached_stats():
         _cache["total"]           = total
         _cache["total_size"]      = total_size
         # Persist the raw sets so cache hits can restore them
-        _cache["_tag_locations"]  = g._tag_locations
         _cache["_tag_years"]      = g._tag_years
         _cache["_tag_cameras"]    = g._tag_cameras
     else:
         # Restore category sets onto g so tag_toggle_url works on cache hits
-        g._tag_locations = _cache["_tag_locations"]
         g._tag_years     = _cache["_tag_years"]
         g._tag_cameras   = _cache["_tag_cameras"]
 
@@ -103,7 +100,7 @@ def tag_toggle_url(tag):
     """
     Return a URL that toggles a tag in the active filter.
     - If the tag is already active, remove it.
-    - If adding a tag from location/year/camera category, replace any existing
+    - If adding a tag from the year/camera category, replace any existing
       tag from the same category (only one per category makes sense).
     - User tags stack freely.
     """
@@ -120,7 +117,6 @@ def tag_toggle_url(tag):
         # tag_toggle_url is called from the template, we derive it inline.
         from flask import g
         exclusive_groups = [
-            getattr(g, "_tag_locations", set()),
             getattr(g, "_tag_years",     set()),
             getattr(g, "_tag_cameras",   set()),
         ]
@@ -138,13 +134,14 @@ def tag_toggle_url(tag):
 
 def categorize_tags(all_docs):
     """
-    Split all tags into four groups: location, year, camera, user-created.
-    Returns a dict with keys: locations, years, cameras, user.
+    Split all tags into three groups: year, camera, user-created.
+    Returns a dict with keys: years, cameras, user.
     Also stores the exclusive-category sets on flask.g for tag_toggle_url.
     """
     import re
     from flask import g
-    locations, years, cameras, user = set(), set(), set(), set()
+    years, cameras, user = set(), set(), set()
+    # Tags from the old location feature stay in the data but are hidden from filters.
     known_locations = set()
     known_cameras = set()
 
@@ -166,19 +163,17 @@ def categorize_tags(all_docs):
             if re.match(r"^\d{4}$", tag):
                 years.add(tag)
             elif tag in known_locations:
-                locations.add(tag)
+                continue
             elif tag in known_cameras:
                 cameras.add(tag)
             else:
                 user.add(tag)
 
     # Store for tag_toggle_url to use during this request
-    g._tag_locations = locations
     g._tag_years     = years
     g._tag_cameras   = cameras
 
     return {
-        "locations": sorted(locations),
         "years":     sorted(years, reverse=True),
         "cameras":   sorted(cameras),
         "user":      sorted(user),
@@ -309,7 +304,7 @@ def api_photos():
     Response JSON:
     {
       "photos": [ { name, orig_url, thumb_url, tags, date_taken, camera,
-                    make, location, latitude, longitude, file_size } ],
+                    make, file_size } ],
       "total": <int>,
       "page": <int>,
       "total_pages": <int>
@@ -328,9 +323,6 @@ def api_photos():
             "date_taken": data.get("date_taken", ""),
             "camera": data.get("camera", ""),
             "make": data.get("make", ""),
-            "location": data.get("location", ""),
-            "latitude": data.get("latitude"),
-            "longitude": data.get("longitude"),
             "file_size": data.get("file_size", 0),
             "content_hash": data.get("content_hash", ""),
         }
@@ -375,7 +367,6 @@ def api_tags():
     Response JSON:
     {
       "tag_groups": {
-        "locations": [...],
         "years": [...],
         "cameras": [...],
         "user": [...]
@@ -434,9 +425,6 @@ def api_upload():
         metadata = get_exif_data(file)
 
         file.seek(0)
-        location_tag, lat, lon = get_location_tag(file)
-
-        file.seek(0)
         orig_blob = bucket.blob(f"originals/{file.filename}")
         orig_blob.upload_from_file(file, content_type=file.content_type)
 
@@ -457,13 +445,8 @@ def api_upload():
             "file_size": file_size,
             "auto_tagged": False,
             "tags": tags,
-            "location": location_tag,
-            "latitude": lat,
-            "longitude": lon,
         }
         auto_tags = auto_tags_from_record(record)
-        if location_tag:
-            auto_tags.append(location_tag)
         record["tags"] = list(set(tags + auto_tags))
         record["auto_tagged"] = True
         db.collection("images").document(file.filename).set(record)
@@ -584,7 +567,7 @@ def api_upload_complete():
     Request: multipart/form-data
       metadata  - JSON string: object_name, md5, size, mime_type, media_type ("image"|"video"),
                   date_taken ("YYYY:MM:DD HH:MM:SS", optional), make, model,
-                  latitude, longitude, duration_ms, tags (list, optional)
+                  duration_ms, tags (list, optional)
       thumbnail - small JPEG made on the phone (optional)
     Verifies the object in GCS, stores the thumbnail and writes the Firestore doc.
     """
@@ -615,16 +598,6 @@ def api_upload_complete():
         thumb_blob.upload_from_file(thumb_file, content_type="image/jpeg")
         thumb_url = thumb_blob.public_url
 
-    lat, lon = meta.get("latitude"), meta.get("longitude")
-    lat = float(lat) if isinstance(lat, (int, float)) else None
-    lon = float(lon) if isinstance(lon, (int, float)) else None
-    location_tag = None
-    if lat is not None and lon is not None:
-        try:
-            location_tag = reverse_geocode(lat, lon)
-        except Exception:
-            location_tag = None
-
     client_tags = [str(t).strip().lower() for t in (meta.get("tags") or []) if str(t).strip()]
     record = {
         "name": object_name,
@@ -638,16 +611,11 @@ def api_upload_complete():
         "file_size": orig_blob.size,
         "auto_tagged": True,
         "tags": client_tags,
-        "location": location_tag,
-        "latitude": lat,
-        "longitude": lon,
         "media_type": media_type,
         "mime_type": meta.get("mime_type") or orig_blob.content_type,
         "duration_ms": meta.get("duration_ms"),
     }
     auto_tags = auto_tags_from_record(record)
-    if location_tag:
-        auto_tags.append(location_tag)
     if media_type == "video":
         auto_tags.append("video")
     record["tags"] = list(set(client_tags + auto_tags))
@@ -700,7 +668,7 @@ def index():
         # Single cache read instead of streaming all 13K docs
         tag_groups, total, total_size = _get_cached_stats()
         all_tags = (
-            tag_groups["locations"] + tag_groups["years"] +
+            tag_groups["years"] +
             tag_groups["cameras"]   + tag_groups["user"]
         )
 
@@ -792,10 +760,6 @@ def upload():
         file.seek(0)
         metadata = get_exif_data(file)
 
-        # Extract GPS location from EXIF
-        file.seek(0)
-        location_tag, lat, lon = get_location_tag(file)
-
         file.seek(0)
         orig_blob = bucket.blob(f"originals/{file.filename}")
         orig_blob.upload_from_file(file, content_type=file.content_type)
@@ -817,13 +781,8 @@ def upload():
             "file_size": file_size,
             "auto_tagged": False,
             "tags": tags,
-            "location": location_tag,
-            "latitude": lat,
-            "longitude": lon,
         }
         auto_tags = auto_tags_from_record(record)
-        if location_tag:
-            auto_tags.append(location_tag)
         record["tags"] = list(set(tags + auto_tags))
         record["auto_tagged"] = True
         db.collection("images").document(file.filename).set(record)
@@ -879,88 +838,6 @@ def bulk_tag():
     return redirect(url_for("index"))
 
 
-@app.route("/photos/location/bulk", methods=["POST"])
-@login_required
-def bulk_location():
-    filenames = request.form.getlist("filenames")
-    if not filenames:
-        flash("No photos selected.")
-        return redirect(url_for("index"))
-
-    updated, skipped_no_gps, skipped_already, errors = 0, 0, 0, 0
-    error_details = []
-    bucket = storage_client.bucket(BUCKET_NAME)
-
-    for filename in filenames:
-        try:
-            doc_ref = db.collection("images").document(filename)
-            doc = doc_ref.get()
-            if not doc.exists:
-                errors += 1
-                error_details.append(f"{filename}: not found")
-                continue
-            data = doc.to_dict()
-
-            # Skip if location already tagged
-            if data.get("location"):
-                skipped_already += 1
-                continue
-
-            location, lat, lon = None, None, None
-
-            # Strategy 1: use stored coords — no GCS download needed
-            stored_lat = data.get("latitude")
-            stored_lon = data.get("longitude")
-            if stored_lat is not None and stored_lon is not None:
-                from gps_location import reverse_geocode
-                lat, lon = float(stored_lat), float(stored_lon)
-                location = reverse_geocode(lat, lon)
-
-            # Strategy 2: download first 64 KB from GCS and extract EXIF
-            if location is None:
-                blob = bucket.blob(f"originals/{filename}")
-                if blob.exists():
-                    buf = io.BytesIO()
-                    blob.download_to_file(buf, start=0, end=524287, timeout=120)
-                    buf.seek(0)
-                    location_tag, lat, lon = get_location_tag(buf)
-                    if location_tag:
-                        from gps_location import reverse_geocode
-                        location = reverse_geocode(lat, lon)
-
-            if not location:
-                skipped_no_gps += 1
-                continue
-
-            location_tag = location.lower()
-            existing_tags = data.get("tags") or []
-            new_tags = list(set(existing_tags + [location_tag]))
-            doc_ref.update({
-                "location": location,
-                "latitude": lat,
-                "longitude": lon,
-                "tags": new_tags,
-                "location_backfilled": True,
-            })
-            updated += 1
-
-        except Exception as e:
-            errors += 1
-            error_details.append(f"{filename}: {e}")
-
-    parts = []
-    if updated:
-        parts.append(f"{updated} photo(s) location tagged")
-    if skipped_already:
-        parts.append(f"{skipped_already} already had a location")
-    if skipped_no_gps:
-        parts.append(f"{skipped_no_gps} had no GPS data")
-    if errors:
-        parts.append(f"{errors} error(s): {'; '.join(error_details[:3])}")
-    flash(". ".join(parts) + "." if parts else "Nothing to update.")
-    _invalidate_cache()
-    return redirect(url_for("index"))
-
 def _docs_matching_tags(filter_tags):
     """Return all Firestore docs whose tags contain ALL of filter_tags."""
     if not filter_tags:
@@ -999,79 +876,6 @@ def bulk_tag_all():
         batch.commit()
 
     flash(f"Tag '{tag}' applied to {count} photo(s).")
-    _invalidate_cache()
-    return redirect("/?" + "&".join(f"tags={t}" for t in filter_tags))
-
-
-@app.route("/photos/location/bulk-all", methods=["POST"])
-@login_required
-def bulk_location_all():
-    filter_tags = [t.lower() for t in request.form.getlist("filter_tags") if t.strip()]
-    if not filter_tags:
-        flash("No filter tags provided.")
-        return redirect(url_for("index"))
-
-    docs = _docs_matching_tags(filter_tags)
-    bucket = storage_client.bucket(BUCKET_NAME)
-    updated, skipped_no_gps, skipped_already, errors = 0, 0, 0, 0
-    error_details = []
-
-    for doc in docs:
-        data = doc.to_dict()
-        filename = data.get("name", "")
-        try:
-            if data.get("location"):
-                skipped_already += 1
-                continue
-
-            location, lat, lon = None, None, None
-            stored_lat = data.get("latitude")
-            stored_lon = data.get("longitude")
-            if stored_lat is not None and stored_lon is not None:
-                from gps_location import reverse_geocode
-                lat, lon = float(stored_lat), float(stored_lon)
-                location = reverse_geocode(lat, lon)
-
-            if location is None:
-                blob = bucket.blob(f"originals/{filename}")
-                if blob.exists():
-                    buf = io.BytesIO()
-                    blob.download_to_file(buf, start=0, end=524287, timeout=120)
-                    buf.seek(0)
-                    location_tag, lat, lon = get_location_tag(buf)
-                    if location_tag:
-                        from gps_location import reverse_geocode
-                        location = reverse_geocode(lat, lon)
-
-            if not location:
-                skipped_no_gps += 1
-                continue
-
-            location_tag = location.lower()
-            existing_tags = data.get("tags") or []
-            new_tags = list(set(existing_tags + [location_tag]))
-            doc.reference.update({
-                "location": location,
-                "latitude": lat,
-                "longitude": lon,
-                "tags": new_tags,
-                "location_backfilled": True,
-            })
-            updated += 1
-        except Exception as e:
-            errors += 1
-            error_details.append(f"{filename}: {e}")
-
-    parts = []
-    if updated:
-        parts.append(f"{updated} photo(s) location tagged")
-    if skipped_already:
-        parts.append(f"{skipped_already} already had a location")
-    if skipped_no_gps:
-        parts.append(f"{skipped_no_gps} had no GPS data")
-    if errors:
-        parts.append(f"{errors} error(s): {'; '.join(error_details[:3])}")
-    flash(". ".join(parts) + "." if parts else "Nothing to update.")
     _invalidate_cache()
     return redirect("/?" + "&".join(f"tags={t}" for t in filter_tags))
 
