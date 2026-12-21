@@ -719,6 +719,32 @@ def index():
                             'tags': data.get('tags', [])
                         })
 
+        # Homepage with no filter: the 16 most recent uploads (4x4 grid)
+        if not active_tags:
+            recent = db.collection("images").order_by(
+                "uploaded_at", direction=firestore.Query.DESCENDING
+            ).limit(16).stream()
+            for doc in recent:
+                data = doc.to_dict()
+                items.append({
+                    'name': data.get('name', doc.id),
+                    'camera': data.get('camera', 'Unknown'),
+                    'make': data.get('make', 'Unknown'),
+                    'date_taken': data.get('date_taken', 'Unknown'),
+                    'thumb_url': data.get('thumb_url'),
+                    'orig_url': data.get('orig_url'),
+                    'tags': data.get('tags', [])
+                })
+            return render_template("gallery.html",
+                                   all_tags=sorted(all_tags),
+                                   tag_groups=tag_groups,
+                                   active_tags=active_tags,
+                                   items=items,
+                                   total=total,
+                                   total_size=total_size,
+                                   page=1,
+                                   total_pages=1)
+
         # Pagination (newest photos first)
         sort_newest_first(items)
         page = max(1, request.args.get('page', 1, type=int))

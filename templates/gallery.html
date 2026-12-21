@@ -200,6 +200,9 @@
                     {% endif %}
                 </div>
 
+                {% if not active_tags %}
+                <h5 class="mb-3">Recent uploads</h5>
+                {% endif %}
                 <div class="row row-cols-1 row-cols-md-4 g-4">
                     {% for item in items %}
                     <div class="col">
