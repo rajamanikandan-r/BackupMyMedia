@@ -175,6 +175,7 @@
                         <input type="text" id="bulkTagNew" class="form-control form-control-sm" style="max-width:180px;" placeholder="New tag">
                         <button type="submit" class="btn btn-sm btn-success">Apply Tag</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearSelection()">Clear</button>
+                        <button type="button" class="btn btn-sm btn-danger ms-auto" onclick="deleteSelected()">Delete selected</button>
                     </div>
 
                     {% if active_tags %}
@@ -224,6 +225,8 @@
                                 </div>
                                 {% endif %}
                                 <a href="{{ item.orig_url }}" target="_blank" class="btn btn-sm btn-outline-primary">View Original</a>
+                                <button type="button" class="btn btn-sm btn-outline-danger"
+                                        data-name="{{ item.name }}" onclick="deleteOne(this.dataset.name)">Delete</button>
                                 <form action="/photo/{{ item.name }}/tags" method="post" class="mt-2 d-flex gap-1">
                                     <input type="text" name="tags" class="form-control form-control-sm"
                                            placeholder="Edit tags…" value="{{ item.tags | join(', ') }}">
@@ -288,6 +291,29 @@
             const selectAll = document.getElementById('selectAll');
             if (selectAll) { selectAll.checked = false; selectAll.indeterminate = false; }
             updateBulkBar();
+        }
+        // Deletion posts a fresh form (not nested in bulkForm) to /photos/delete.
+        function postDelete(names) {
+            const form = document.createElement('form');
+            form.method = 'post';
+            form.action = '/photos/delete';
+            const add = (k, v) => {
+                const i = document.createElement('input');
+                i.type = 'hidden'; i.name = k; i.value = v;
+                form.appendChild(i);
+            };
+            names.forEach(n => add('filenames', n));
+            add('return_query', window.location.search);
+            document.body.appendChild(form);
+            form.submit();
+        }
+        function deleteOne(name) {
+            if (confirm('Permanently delete "' + name + '"? The files are removed from storage permanently.')) postDelete([name]);
+        }
+        function deleteSelected() {
+            const names = Array.from(document.querySelectorAll('.photo-check:checked')).map(c => c.value);
+            if (!names.length) { alert('Select at least one photo.'); return; }
+            if (confirm('Permanently delete ' + names.length + ' photo(s)? The files are removed from storage permanently.')) postDelete(names);
         }
         function resolveAllTag(e) {
             const select = document.getElementById('bulkAllTagSelect').value;

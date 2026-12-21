@@ -56,6 +56,11 @@ _cache: dict = {}
 def _invalidate_cache():
     _cache.clear()
 
+def _is_deleted(data):
+    """Soft-deleted docs keep their content_hash (so uploads of the same bytes are
+    skipped) but are hidden everywhere else."""
+    return bool(data.get("deleted"))
+
 def _get_cached_stats():
     """
     Return (tag_groups, total, total_size) from cache, or rebuild by scanning
@@ -66,7 +71,8 @@ def _get_cached_stats():
     from flask import g
 
     if not _cache:
-        all_docs = list(db.collection("images").stream())
+        all_docs = [d for d in db.collection("images").stream()
+                    if not _is_deleted(d.to_dict())]
         total = len(all_docs)
         total_size = 0
         for doc in all_docs:
@@ -335,7 +341,8 @@ def api_photos():
             docs = db.collection("images").where(
                 "tags", "array_contains", active_tags[0]
             ).stream()
-            items = [_doc_to_dict(d.to_dict()) for d in docs]
+            items = [_doc_to_dict(d.to_dict()) for d in docs
+                     if not _is_deleted(d.to_dict())]
         else:
             docs = db.collection("images").where(
                 "tags", "array_contains", active_tags[0]
@@ -343,11 +350,13 @@ def api_photos():
             rest = set(active_tags[1:])
             items = [
                 _doc_to_dict(d.to_dict()) for d in docs
-                if rest.issubset(set(d.to_dict().get("tags", [])))
+                if not _is_deleted(d.to_dict())
+                and rest.issubset(set(d.to_dict().get("tags", [])))
             ]
     else:
         docs = db.collection("images").stream()
-        items = [_doc_to_dict(d.to_dict()) for d in docs]
+        items = [_doc_to_dict(d.to_dict()) for d in docs
+                 if not _is_deleted(d.to_dict())]
 
     sort_newest_first(items)
     total = len(items)
@@ -691,6 +700,8 @@ def index():
                 ).stream()
                 for doc in docs:
                     data = doc.to_dict()
+                    if _is_deleted(data):
+                        continue
                     items.append({
                         'name': data.get('name', 'Unknown'),
                         'camera': data.get('camera', 'Unknown'),
@@ -708,7 +719,7 @@ def index():
                 rest = set(active_tags[1:])
                 for doc in docs:
                     data = doc.to_dict()
-                    if rest.issubset(set(data.get('tags', []))):
+                    if not _is_deleted(data) and rest.issubset(set(data.get('tags', []))):
                         items.append({
                             'name': data.get('name', 'Unknown'),
                             'camera': data.get('camera', 'Unknown'),
@@ -723,9 +734,13 @@ def index():
         if not active_tags:
             recent = db.collection("images").order_by(
                 "uploaded_at", direction=firestore.Query.DESCENDING
-            ).limit(16).stream()
+            ).stream()  # lazy; stop after 16 non-deleted docs
             for doc in recent:
                 data = doc.to_dict()
+                if _is_deleted(data):
+                    continue
+                if len(items) >= 16:
+                    break
                 items.append({
                     'name': data.get('name', doc.id),
                     'camera': data.get('camera', 'Unknown'),
@@ -845,6 +860,8 @@ def autotag():
     count = 0
     for doc in docs:
         data = doc.to_dict()
+        if _is_deleted(data):
+            continue
         if not force and data.get("auto_tagged"):
             continue
         new_tags = auto_tags_from_record(data)
@@ -876,20 +893,67 @@ def bulk_tag():
     return redirect(url_for("index"))
 
 
+@app.route("/photos/delete", methods=["POST"])
+@login_required
+def delete_photos():
+    """Delete photos from GCS (original + thumbnail) and soft-delete the Firestore doc."""
+    from urllib.parse import urlparse, unquote
+    from google.api_core.exceptions import NotFound
+
+    filenames = [f for f in request.form.getlist("filenames") if f]
+    return_query = request.form.get("return_query", "").lstrip("?")
+    bucket = storage_client.bucket(BUCKET_NAME)
+    prefix = f"/{BUCKET_NAME}/"
+    deleted = 0
+    for filename in filenames:
+        ref = db.collection("images").document(filename)
+        snap = ref.get()
+        if not snap.exists:
+            continue
+        data = snap.to_dict()
+        if _is_deleted(data):
+            continue
+        blob_names = [f"originals/{filename}"]
+        thumb_path = unquote(urlparse(data.get("thumb_url") or "").path)
+        if thumb_path.startswith(prefix):
+            blob_names.append(thumb_path[len(prefix):])
+        for blob_name in blob_names:
+            try:
+                bucket.blob(blob_name).delete()
+            except NotFound:
+                pass
+        # Soft delete: keep the doc (and its content_hash) so Trinity and the web
+        # uploader keep treating these bytes as already stored and don't re-upload.
+        ref.update({
+            "deleted": True,
+            "deleted_at": firestore.SERVER_TIMESTAMP,
+            "orig_url": firestore.DELETE_FIELD,
+            "thumb_url": firestore.DELETE_FIELD,
+        })
+        deleted += 1
+
+    if deleted:
+        _invalidate_cache()
+    flash(f"Deleted {deleted} photo(s).")
+    return redirect("/?" + return_query if return_query else url_for("index"))
+
+
 def _docs_matching_tags(filter_tags):
     """Return all Firestore docs whose tags contain ALL of filter_tags."""
     if not filter_tags:
         return []
     if len(filter_tags) == 1:
-        return list(db.collection("images").where(
+        return [d for d in db.collection("images").where(
             "tags", "array_contains", filter_tags[0]
-        ).stream())
+        ).stream() if not _is_deleted(d.to_dict())]
     # AND: fetch by first tag then filter client-side
     docs = db.collection("images").where(
         "tags", "array_contains", filter_tags[0]
     ).stream()
     rest = set(filter_tags[1:])
-    return [d for d in docs if rest.issubset(set(d.to_dict().get("tags", [])))]
+    return [d for d in docs
+            if not _is_deleted(d.to_dict())
+            and rest.issubset(set(d.to_dict().get("tags", [])))]
 
 
 @app.route("/photos/tags/bulk-all", methods=["POST"])
